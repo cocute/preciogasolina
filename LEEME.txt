@@ -1,0 +1,33 @@
+PRECIO GASOLINA - Las gasolineras más baratas alrededor del coche (Windows CE)
+
+INSTALAR
+1. Copia PrecioGasolina.exe y PrecioGasolina.ini a la tarjeta de la radio,
+   por ejemplo en \SDMemory\APPS\GASOLINA\  (como las otras apps).
+2. En la radio abre esa carpeta y ejecuta PrecioGasolina.exe.
+   No necesita instalar nada más (es una app nativa, no usa .NET).
+
+USO
+- Arriba: elige Gasolina 95 o Diésel.
+- Radio: 5, 10, 20, 30 o 50 km alrededor de donde estás.
+- La lista va de la más barata (verde) a la más cara (rojo). Cada fila dice
+  a cuántos km está y una flecha hacia dónde queda (el norte es arriba).
+- Pulsa una gasolinera para ver los dos precios, el horario, cuánto cuesta
+  llenar el depósito y cuánto ahorras.
+- Arrastra con el dedo o usa los botones con triángulos para subir y bajar.
+- La flecha circular actualiza. Se actualiza sola cada 15 minutos y cuando
+  el coche se aleja de donde se hizo la búsqueda.
+- La X roja cierra la aplicación.
+
+GPS
+- La app busca sola el GPS de la radio: primero el "GPS de Windows" y si no,
+  los puertos COM1 a COM9 a distintas velocidades. Abajo a la izquierda se ve
+  el estado (verde = con señal, amarillo = sin señal todavía).
+- Si el navegador está abierto puede tener el GPS ocupado: ciérralo.
+- Si sabes el puerto, ponlo en PrecioGasolina.ini (gps=COM2:4800).
+- Mientras no hay GPS usa la última posición conocida o la del .ini.
+- La app guarda en ultima.txt el combustible, el radio, la última posición
+  y el puerto del GPS que funcionó (se puede borrar sin problema).
+
+CONEXIÓN
+La radio necesita Internet (wifi del móvil). Los precios son los oficiales del
+Ministerio para la Transición Ecológica (se actualizan cada media hora).

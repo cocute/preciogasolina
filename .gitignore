@@ -1,0 +1,5 @@
+capturas/
+salida/
+*.zip
+node_modules/
+.wrangler/

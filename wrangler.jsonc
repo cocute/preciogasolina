@@ -1,0 +1,7 @@
+// Configuración para el despliegue automático del Worker desde GitHub (Cloudflare Workers Builds)
+{
+  "name": "preciogasolina",
+  "main": "worker/gasolineras.js",
+  "compatibility_date": "2025-01-01",
+  "workers_dev": true
+}

@@ -1,0 +1,90 @@
+name: Compilar Precio Gasolina
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", "worker/**", "pruebas/**", "PrecioGasolina.ini", "LEEME.txt", ".github/workflows/compilar.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CEGCC_PREFIX: /opt/cegcc
+  # Compilador cegcc (arm-mingw32ce) ya compilado en el proyecto Resultados CE
+  CEGCC_URL: https://github.com/cocute/resultadosCE/releases/download/compilador/cegcc-arm.tar.gz
+
+jobs:
+  compilar:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Recuperar el compilador de Windows CE (cache)
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CEGCC_PREFIX }}
+          key: cegcc-arm-resultadosce-v1
+
+      - name: Descargar el compilador de Windows CE (release "compilador" de cocute/resultadosCE)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fL --retry 4 -o /tmp/cegcc-arm.tar.gz "$CEGCC_URL"
+          sudo tar -C / -xzf /tmp/cegcc-arm.tar.gz
+          sudo chown -R "$USER" "$CEGCC_PREFIX"
+          rm /tmp/cegcc-arm.tar.gz
+
+      - name: Comprobar el Worker
+        run: node --check worker/gasolineras.js
+
+      - name: Compilar PrecioGasolina.exe (radio, Windows CE ARM)
+        run: |
+          export PATH="$CEGCC_PREFIX/bin:$PATH"
+          mkdir -p salida/ce
+          arm-mingw32ce-windres app/gasolina.rc -O coff -o /tmp/icono-ce.o
+          arm-mingw32ce-gcc -O2 -Wall -DUNICODE -D_UNICODE -DUNDER_CE app/gasolina.c /tmp/icono-ce.o \
+            -o salida/ce/PrecioGasolina.exe -lwininet -lm
+          arm-mingw32ce-strip salida/ce/PrecioGasolina.exe
+          file salida/ce/PrecioGasolina.exe
+          cp PrecioGasolina.ini LEEME.txt salida/ce/
+
+      - name: Compilar PrecioGasolinaPC.exe (prueba en Windows 10/11)
+        run: |
+          sudo apt-get install -y gcc-mingw-w64-x86-64
+          mkdir -p salida/pc
+          x86_64-w64-mingw32-windres app/gasolina.rc -O coff -o /tmp/icono-pc.o
+          x86_64-w64-mingw32-gcc -O2 -municode -mwindows -DUNICODE app/gasolina.c /tmp/icono-pc.o \
+            -o salida/pc/PrecioGasolinaPC.exe -lwininet -lm
+          cp PrecioGasolina.ini LEEME.txt salida/pc/
+
+      - name: Capturas (mismo código de dibujo, con cairo)
+        run: |
+          sudo apt-get install -y libcairo2-dev fonts-dejavu-core
+          gcc -DPREVIEW -O1 app/gasolina.c -o /tmp/preview $(pkg-config --cflags --libs cairo) -lm
+          node pruebas/capturas.mjs /tmp/preview capturas
+
+      - name: Empaquetar
+        run: |
+          (cd salida/ce && zip -q ../../PrecioGasolina-WinCE.zip *)
+          (cd salida/pc && zip -q ../../PrecioGasolina-PC.zip *)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: precio-gasolina
+          path: |
+            PrecioGasolina-WinCE.zip
+            PrecioGasolina-PC.zip
+            capturas/
+
+      - name: Publicar en Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N="1.0.${{ github.run_number }}"
+          NOTA="**PrecioGasolina-WinCE.zip**: para la radio (Windows CE, ARM). Copia PrecioGasolina.exe y PrecioGasolina.ini a la tarjeta (por ejemplo \`\\SDMemory\\APPS\\GASOLINA\\\`) y ejecuta PrecioGasolina.exe. **PrecioGasolina-PC.zip**: la misma app para probar en un PC con Windows. $(cat capturas/LEEME-capturas.txt)"
+          gh release create "v$N" PrecioGasolina-WinCE.zip PrecioGasolina-PC.zip capturas/*.png \
+            -R "$GITHUB_REPOSITORY" --title "Precio Gasolina $N" --latest --notes "$NOTA"
