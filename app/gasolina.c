@@ -1294,6 +1294,8 @@ static int   g_hayFija = 0;
 static double g_fijaLat, g_fijaLon;
 static int   g_gpsModo = 0;              /* 0 auto, 1 puerto fijo, 2 desactivado */
 static int   g_gpsPuerto = 0, g_gpsBaud = 0;   /* puerto fijo (o el último que funcionó) */
+static int   g_apiUsar = 1, g_apiIndice = 285569;   /* api5020.dll (radios LG LAN5020) */
+static char  g_apiClave[80] = "012asd@%h";
 
 /* posición compartida con el hilo del GPS */
 static CRITICAL_SECTION g_cs;
@@ -1371,6 +1373,9 @@ static void claveConfig(char *k, char *v)
         if (!strncmp(v, "http", 4)) utf8a16(v, (int)strlen(v), g_servidor, 290);
     }
     else if (!strcmp(k, "gps")) leeGps(v);
+    else if (!strcmp(k, "api5020")) g_apiUsar = atoi(v);
+    else if (!strcmp(k, "api5020_clave")) { strncpy(g_apiClave, v, 79); g_apiClave[79] = 0; }
+    else if (!strcmp(k, "api5020_indice")) g_apiIndice = atoi(v);
     else if (!strcmp(k, "posicion")) g_hayFija = leePos(v, &g_fijaLat, &g_fijaLon);
     else if (!strcmp(k, "deposito")) { int d = atoi(v); if (d >= 10 && d <= 200) g_deposito = d; }
     else if (!strcmp(k, "restringidas")) g_restringidas = (*v == 's' || *v == 'S' || *v == '1');
@@ -1611,6 +1616,202 @@ static int gpsIntermedio(void)
 }
 #endif
 
+/* ============ api5020.dll: radios LG LAN5020 de Hyundai/Kia ============
+   Librería de JKD (JKDAPI5020), la misma que usa Guiñote CE. En estas radios el GPS
+   lo controla el navegador de fábrica (LgeNavi): Navi_EnableGPS arranca lo necesario
+   y Navi_GetLocation da la posición. No se usa la clase C++/MFC: se carga la DLL,
+   se leen los nombres de su tabla de exportaciones y se buscan con GetProcAddress.
+   Todo lo que pasa se apunta en PrecioGasolina-api5020.txt. */
+typedef int (*APIFN0)(void);
+typedef int (*APIREG)(const WCHAR *, int);
+typedef int (*APILOC)(double *, double *);
+static HMODULE g_api = NULL;
+static char g_apiLog[6000];
+static char *g_apiNom = NULL;        /* nombres exportados, separados por \0 */
+static int g_apiNNom = 0;
+
+static void apiLog(const char *a, int n)
+{
+    WCHAR w[16];
+    if (strlen(g_apiLog) > sizeof(g_apiLog) - 200) return;
+    strcat(g_apiLog, a);
+    if (n != -99999) { w[0] = 0; catInt(w, n); catA(g_apiLog, w); }
+}
+static void apiGuarda(void)
+{
+    WCHAR r[MAX_PATH];
+    HANDLE f;
+    DWORD n;
+    wcscpy(r, g_carpeta); wcscat(r, L"PrecioGasolina-api5020.txt");
+    f = CreateFileW(r, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    WriteFile(f, g_apiLog, (DWORD)strlen(g_apiLog), &n, NULL);
+    CloseHandle(f);
+}
+
+static unsigned rd32(const unsigned char *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((unsigned)p[3] << 24); }
+/* posición en el archivo de una dirección virtual (RVA) de la DLL */
+static unsigned rvaArchivo(const unsigned char *b, unsigned sec, unsigned nsec, unsigned rva)
+{
+    unsigned j;
+    for (j = 0; j < nsec; j++) {
+        const unsigned char *s = b + sec + 40 * j;
+        unsigned va = rd32(s + 12), sz = rd32(s + 8) > rd32(s + 16) ? rd32(s + 8) : rd32(s + 16);
+        if (rva >= va && rva < va + sz) return rva - va + rd32(s + 20);
+    }
+    return 0xFFFFFFFF;
+}
+/* lee la tabla de exportaciones del archivo de la DLL (formato PE) */
+static void apiExportaciones(const WCHAR *r)
+{
+    HANDLE f = CreateFileW(r, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD tam, n = 0;
+    unsigned char *b;
+    unsigned pe, nsec, opt, sec, exp, ex = 0, nn, an, i, k, tot = 0;
+    if (f == INVALID_HANDLE_VALUE) return;
+    tam = GetFileSize(f, NULL);
+    if (tam == 0xFFFFFFFF || tam > 8 * 1024 * 1024 || tam < 512) { CloseHandle(f); return; }
+    b = (unsigned char *)malloc(tam);
+    if (b && !ReadFile(f, b, tam, &n, NULL)) n = 0;
+    CloseHandle(f);
+    if (!b || n != tam) { free(b); return; }
+    pe = rd32(b + 0x3C);
+    if (pe + 0x80 > tam || memcmp(b + pe, "PE\0\0", 4)) { free(b); return; }
+    nsec = b[pe + 6] | (b[pe + 7] << 8);
+    opt = pe + 24;
+    sec = opt + (b[pe + 20] | (b[pe + 21] << 8));
+    if (sec + 40 * nsec > tam) { free(b); return; }
+    exp = rd32(b + opt + 96);
+    if (exp) ex = rvaArchivo(b, sec, nsec, exp);
+    if (!exp || ex == 0xFFFFFFFF || ex + 40 > tam) { free(b); return; }
+    nn = rd32(b + ex + 24);
+    an = rvaArchivo(b, sec, nsec, rd32(b + ex + 32));
+    if (an == 0xFFFFFFFF || nn > 2000 || an + 4 * nn > tam) { free(b); return; }
+    for (i = 0; i < nn; i++) {
+        unsigned o = rvaArchivo(b, sec, nsec, rd32(b + an + 4 * i));
+        if (o < tam) tot += (unsigned)strlen((char *)b + o) + 1;
+    }
+    g_apiNom = (char *)malloc(tot + 1);
+    if (g_apiNom)
+        for (i = 0, k = 0; i < nn; i++) {
+            unsigned o = rvaArchivo(b, sec, nsec, rd32(b + an + 4 * i));
+            if (o < tam) { strcpy(g_apiNom + k, (char *)b + o); k += (unsigned)strlen((char *)b + o) + 1; g_apiNNom++; }
+        }
+    free(b);
+}
+/* busca una función por su nombre, tal cual o decorado por C++ (?Nombre@@...) */
+static FARPROC apiFn(const char *nombre, int *esCString)
+{
+    const char *real = nombre, *q;
+    int i, l = (int)strlen(nombre);
+    WCHAR w[200];
+    if (esCString) *esCString = 0;
+    for (i = 0, q = g_apiNom; q && i < g_apiNNom; i++, q += strlen(q) + 1) {
+        const char *s = strstr(q, nombre);
+        if (s && (s == q || s[-1] == '?' || s[-1] == '_') && (s[l] == 0 || s[l] == '@')) { real = q; break; }
+    }
+    if (esCString && (strstr(real, "CString") || strstr(real, "ATL@@"))) *esCString = 1;
+#ifdef UNDER_CE
+    utf8a16(real, (int)strlen(real), w, 199);
+    return GetProcAddressW(g_api, w);
+#else
+    (void)w;
+    return GetProcAddress(g_api, real);
+#endif
+}
+static int apiLlama0(const char *nombre)
+{
+    APIFN0 f = (APIFN0)apiFn(nombre, NULL);
+    int r;
+    apiLog(nombre, -99999);
+    if (!f) { apiLog(": no est\xC3\xA1 en la librer\xC3\xAD" "a\r\n", -99999); apiGuarda(); return -9999; }
+    apiGuarda();                                    /* por si se cuelga aquí */
+    r = f();
+    apiLog(" -> ", r); apiLog("\r\n", -99999); apiGuarda();
+    return r;
+}
+
+/* carga y registra la librería; devuelve la función Navi_GetLocation o NULL */
+static APILOC apiArranca(void)
+{
+    static const WCHAR *fijas[] = { L"api5020.dll", L"\\SDMemory\\api5020.dll", L"\\SDMemory\\Apps\\Common\\api5020.dll",
+        L"\\SDMemory\\Apps\\JKDLauncher\\api5020.dll", L"\\MD\\api5020.dll", L"\\MMCMemory\\Storage card\\System\\api5020.dll" };
+    WCHAR r[MAX_PATH + 40];
+    int i, cs = 0;
+    APILOC loc;
+    g_apiLog[0] = 0;
+    apiLog("Precio Gasolina - api5020.dll (GPS de la radio)\r\n", -99999);
+    wcscpy(r, g_carpeta); wcscat(r, L"api5020_gas.dll");   /* copia propia, como recomienda JKD */
+    g_api = LoadLibraryW(r);
+    for (i = 0; !g_api && i < 6; i++) g_api = LoadLibraryW(fijas[i]);
+    if (!g_api) { apiLog("No se encuentra api5020.dll\r\n", -99999); apiGuarda(); return NULL; }
+    r[0] = 0; GetModuleFileNameW(g_api, r, MAX_PATH);
+    {
+        char t[MAX_PATH + 10];
+        for (i = 0; r[i] && i < MAX_PATH; i++) t[i] = r[i] < 128 ? (char)r[i] : '?';
+        t[i] = 0;
+        apiLog("Cargada: ", -99999); apiLog(t, -99999); apiLog("\r\n", -99999);
+    }
+    apiExportaciones(r);
+    apiLog("Funciones exportadas: ", g_apiNNom); apiLog("\r\n", -99999);
+    apiGuarda();
+    apiLlama0("API_Version");
+    apiLlama0("API_Devel");
+    {
+        APIREG f = (APIREG)apiFn("API_Register", &cs);
+        apiLog("API_Register(\"", -99999); apiLog(g_apiClave, -99999); apiLog("\", ", g_apiIndice); apiLog(")", -99999);
+        if (!f) apiLog(": no est\xC3\xA1 en la librer\xC3\xAD" "a\r\n", -99999);
+        else if (cs) apiLog(": pide un CString de MFC, no se llama\r\n", -99999);
+        else {
+            WCHAR k[80];
+            int res;
+            utf8a16(g_apiClave, (int)strlen(g_apiClave), k, 79);
+            apiGuarda();
+            res = f(k, g_apiIndice);
+            apiLog(" -> ", res); apiLog("\r\n", -99999);
+        }
+        apiGuarda();
+    }
+    loc = (APILOC)apiFn("Navi_GetLocation", NULL);
+    if (!loc) { apiLog("Navi_GetLocation: no est\xC3\xA1 en la librer\xC3\xAD" "a\r\n", -99999); apiGuarda(); return NULL; }
+    if (apiLlama0("Navi_IsGPSEnabled") <= 0) apiLlama0("Navi_EnableGPS");
+    return loc;
+}
+
+/* lee la posición de la radio mientras dé datos. Devuelve 1 si llegó a dar alguna */
+static int gpsRadio(void)
+{
+    static APILOC loc = NULL;
+    static int probada = 0;
+    int validas = 0, fallos = 0, apuntadas = 0;
+    if (!probada) { probada = 1; loc = apiArranca(); }
+    if (!loc) return 0;
+    for (;;) {
+        double la = 0, lo = 0;
+        int r, ok;
+        if (apuntadas < 3) { apiLog("Navi_GetLocation", -99999); apiGuarda(); }
+        r = loc(&la, &lo);
+        ok = r != 0 && la == la && lo == lo && fabs(la) <= 90 && fabs(lo) <= 180 && (fabs(la) > 0.01 || fabs(lo) > 0.01);
+        if (apuntadas < 3) {
+            WCHAR w[60];
+            w[0] = 0; catDec(w, la, 5, L'.'); wcscat(w, L", "); catDec(w, lo, 5, L'.');
+            apiLog(" -> ", r); apiLog(" (", -99999); catA(g_apiLog, w); apiLog(")\r\n", -99999); apiGuarda();
+            apuntadas++;
+        }
+        if (ok) {
+            validas++; fallos = 0;
+            gpsPublica(GPS_OK, 1, la, lo, -1, L"GPS de la radio");
+        } else {
+            fallos++;
+            if (validas) gpsPublica(GPS_SIN_SENAL, 0, 0, 0, -1, L"GPS de la radio");
+            if (!validas && fallos >= 20) break;   /* 20 s sin posición: probamos lo demás */
+            if (validas && fallos >= 120) break;   /* 2 minutos sin posición: volvemos a buscar */
+        }
+        Sleep(1000);
+    }
+    return validas > 0;
+}
+
 /* abre un puerto y mira si habla NMEA; si sí, se queda leyendo la posición.
    Devuelve -1 si el puerto no existe, 0 si no es un GPS, 1 si lo era */
 static int pruebaPuerto(int puerto, int baud)
@@ -1643,6 +1844,7 @@ static DWORD WINAPI hiloGps(LPVOID p)
         int puerto, k, hallado = 0;
         if (g_gpsModo == 2) { gpsPublica(GPS_DESACTIVADO, 0, 0, 0, -1, NULL); return 0; }
         gpsPublica(GPS_BUSCANDO, 0, 0, 0, -1, NULL);
+        if (g_gpsModo == 0 && g_apiUsar && gpsRadio()) continue;   /* radios LG LAN5020 (api5020.dll) */
 #ifdef UNDER_CE
         if (g_gpsModo == 0 && gpsIntermedio()) continue;
 #endif

@@ -22,11 +22,16 @@ USO
 - La X roja cierra la aplicación.
 
 GPS
-- La app busca sola el GPS de la radio: primero el "GPS de Windows" y si no,
+- La app busca sola el GPS de la radio: primero con la librería de la radio
+  (api5020.dll, radios LG LAN5020), luego el "GPS de Windows" y si no,
   los puertos COM1 a COM9 a distintas velocidades. Abajo a la izquierda se ve
   el estado (verde = con señal, amarillo = sin señal todavía).
 - Si el navegador está abierto puede tener el GPS ocupado: ciérralo.
 - Si sabes el puerto, ponlo en PrecioGasolina.ini (gps=COM2:4800).
+- La librería api5020.dll pide una clave y un índice para registrarse
+  (api5020_clave y api5020_indice en el .ini; vienen los del manual de JKD).
+  Lo que responde se apunta en PrecioGasolina-api5020.txt: si el GPS no va,
+  mira ese archivo.
 - Mientras no hay GPS usa la última posición conocida o la del .ini.
 - La app guarda en ultima.txt el combustible, el radio, la última posición
   y el puerto del GPS que funcionó (se puede borrar sin problema).
