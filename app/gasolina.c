@@ -1404,8 +1404,23 @@ static void claveUltima(char *k, char *v)
     }
 }
 
+#ifdef CLAVE_RADIO
+#include "clave_radio.h"   /* la genera el workflow con los secretos de GitHub */
+static void claveInterna(void)
+{
+    int i, n = (int)sizeof(CLAVE_X);
+    if (n > 79) n = 79;
+    for (i = 0; i < n; i++) g_apiClave[i] = (char)(CLAVE_X[i] ^ ((CLAVE_SEM + 37 * i) & 0xFF));
+    g_apiClave[n] = 0;
+    g_apiIndice = CLAVE_INDICE;
+}
+#endif
+
 static void leeConfig(void)
 {
+#ifdef CLAVE_RADIO
+    claveInterna();   /* el .ini puede cambiarla con api5020_clave / api5020_indice */
+#endif
     WCHAR *barra;
     wcscpy(g_servidor, SERVIDOR_DEFECTO);
     GetModuleFileNameW(NULL, g_carpeta, MAX_PATH);
@@ -1762,7 +1777,11 @@ static APILOC apiArranca(void)
     apiLlama0("API_Devel");
     {
         APIREG f = (APIREG)apiFn("API_Register", &cs);
-        apiLog("API_Register(\"", -99999); apiLog(g_apiClave, -99999); apiLog("\", ", g_apiIndice); apiLog(")", -99999);
+        {   /* en el registro solo el principio de la clave */
+            char c[8];
+            strncpy(c, g_apiClave, 4); c[4] = 0;
+            apiLog("API_Register(\"", -99999); apiLog(c, -99999); apiLog("...\", ", g_apiIndice);
+        } apiLog(")", -99999);
         if (!f) apiLog(": no est\xC3\xA1 en la librer\xC3\xAD" "a\r\n", -99999);
         else if (cs) apiLog(": pide un CString de MFC, no se llama\r\n", -99999);
         else {

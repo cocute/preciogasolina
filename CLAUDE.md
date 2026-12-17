@@ -17,7 +17,7 @@ App nativa Win32 en C (`app/gasolina.c`, un solo fichero) que busca las gasoline
 - La app prueba `http://` y, si falla, `https://` (WinCE tiene TLS antiguo).
 
 ## GPS
-- Primero `api5020.dll` (librería JKD de la radio LG LAN5020): LoadLibrary + tabla de exportaciones del PE (nombres C++ decorados), `API_Register(clave, índice)` (claves `api5020_clave`/`api5020_indice` del .ini, por defecto las del manual), `Navi_EnableGPS` y `Navi_GetLocation(double*,double*)` cada segundo. Registro en `PrecioGasolina-api5020.txt`. Si hay `api5020_gasolina.dll` junto al exe, se carga esa.
+- Primero `api5020.dll` (librería JKD de la radio LG LAN5020): LoadLibrary + tabla de exportaciones del PE (nombres C++ decorados), `API_Register(clave, índice)` (la clave real va en los secretos de GitHub `API5020_CLAVE`/`API5020_INDICE`; `herramientas/clave.py` genera `clave_radio.h` con la clave mezclada por XOR y se compila con `-DCLAVE_RADIO`; sin secretos, la del manual; el .ini puede cambiarla con `api5020_clave`/`api5020_indice`; nunca poner la clave real en el repositorio ni en el registro), `Navi_EnableGPS` y `Navi_GetLocation(double*,double*)` cada segundo. Registro en `PrecioGasolina-api5020.txt`. Si hay `api5020_gasolina.dll` junto al exe, se carga esa.
 - Luego el GPS Intermediate Driver (`gpsapi.dll`, cargada con LoadLibrary; `GPS_POSITION` leído por desplazamientos: lat 32, lon 40, válidos 8, satélites 96).
 - Si no, busca NMEA ($GxRMC/$GxGGA con checksum) en COM1..COM9 (CE) o COM1..COM20 (PC) a 4800/9600/38400/115200/19200/57600. `gps=COM2:4800` o `gps=no` en el `.ini`.
 - Sin GPS: última posición (`ultima.txt`) o `posicion=` del `.ini`.

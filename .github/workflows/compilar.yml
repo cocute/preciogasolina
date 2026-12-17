@@ -41,12 +41,22 @@ jobs:
       - name: Comprobar el Worker
         run: node --check worker/gasolineras.js
 
+      - name: Clave de api5020.dll (secretos API5020_CLAVE y API5020_INDICE)
+        env:
+          K: ${{ secrets.API5020_CLAVE }}
+          I: ${{ secrets.API5020_INDICE }}
+        run: |
+          mkdir -p /tmp/clave
+          if python3 herramientas/clave.py /tmp/clave/clave_radio.h; then
+            echo "CLAVE_FLAGS=-DCLAVE_RADIO -I/tmp/clave" >> "$GITHUB_ENV"
+          fi
+
       - name: Compilar PrecioGasolina.exe (radio, Windows CE ARM)
         run: |
           export PATH="$CEGCC_PREFIX/bin:$PATH"
           mkdir -p salida/ce
           arm-mingw32ce-windres app/gasolina.rc -O coff -o /tmp/icono-ce.o
-          arm-mingw32ce-gcc -O2 -Wall -DUNICODE -D_UNICODE -DUNDER_CE app/gasolina.c /tmp/icono-ce.o \
+          arm-mingw32ce-gcc -O2 -Wall -DUNICODE -D_UNICODE -DUNDER_CE $CLAVE_FLAGS app/gasolina.c /tmp/icono-ce.o \
             -o salida/ce/PrecioGasolina.exe -lwininet -lm
           arm-mingw32ce-strip salida/ce/PrecioGasolina.exe
           file salida/ce/PrecioGasolina.exe
