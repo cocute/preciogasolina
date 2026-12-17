@@ -9,7 +9,11 @@ App nativa Win32 en C (`app/gasolina.c`, un solo fichero) que busca las gasoline
 
 ## Datos
 - `worker/gasolineras.js`: Cloudflare Worker `preciogasolina.cocute.workers.dev` (se despliega solo desde GitHub con `wrangler.jsonc`). Lee la API REST del Ministerio (`sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/.../EstacionesTerrestres/FiltroProvincia/NN`), solo las provincias cuya caja toca el círculo, filtra por distancia, ordena por precio y devuelve texto plano (tabuladores). Cache 30 min y copia de seguridad 24 h por si el Ministerio falla.
-- Desde fuera de España (sesiones de Claude, GitHub Actions) la API del Ministerio puede dar 503: las capturas usan entonces `pruebas/datos/ministerio-ejemplo.json` (datos inventados).
+- Segunda fuente: `api.preciosgasolina.es/v1/stations/nearby` ("Gasolina hoy", gratis, sin registro, CC BY 4.0, hay que citarla): mismos datos del Ministerio, 2 actualizaciones al día, `limit` ≤ 50, radio ≤ 50 km, 120 peticiones/min por IP. Se piden los dos combustibles y se cruzan por `id`.
+- Parámetro `fuente=auto|ministerio|preciosgasolina` (botón "Fuente" en la app, `fuente=` en el `.ini`, se guarda en `ultima.txt`). El campo 8 de la línea D dice la fuente usada.
+- El 17/12/2026 el servicio REST del Ministerio estuvo todo el día en 503 para todo el mundo (por eso se añadió preciosgasolina.es).
+- Si ninguna fuente responde, las capturas usan `pruebas/datos/ministerio-ejemplo.json` (datos inventados).
+- En las sesiones de Claude, Node necesita `NODE_USE_ENV_PROXY=1` para salir por el proxy.
 - La app prueba `http://` y, si falla, `https://` (WinCE tiene TLS antiguo).
 
 ## GPS

@@ -1,6 +1,7 @@
 // Genera capturas de la app con el programa "preview" (mismo código de dibujo que la radio).
 // Pide los datos a worker/gasolineras.js ejecutado aquí mismo con Node: primero con los
-// precios reales del Ministerio y, si no responde, con pruebas/datos/ministerio-ejemplo.json.
+// precios reales (Ministerio o, si está caído, preciosgasolina.es) y, si nada responde,
+// con pruebas/datos/ministerio-ejemplo.json (datos inventados).
 //   node pruebas/capturas.mjs RUTA_PREVIEW CARPETA_SALIDA [--ejemplo]
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -18,10 +19,11 @@ const captura = (nombre, ...args) => {
 };
 
 // ¿Responde el Ministerio?
-let real = false;
+let real = false, fuenteReal = "";
 if (opcion !== "--ejemplo") {
   const t = await pedir(`/gasolineras?lat=${LAT}&lon=${LON}&km=20&tipo=95`);
   real = t.startsWith("D\t") && t.split("\n").length > 2;
+  fuenteReal = real ? t.split("\n")[0].split("\t")[8] : "";
   if (!real) console.log("El Ministerio no responde desde aquí:", t.trim());
 }
 if (!real) {
@@ -37,7 +39,7 @@ if (!real) {
 }
 
 const datos = async (nombre, km, tipo) => {
-  const t = await pedir(`/gasolineras?lat=${LAT}&lon=${LON}&km=${km}&tipo=${tipo}`);
+  const t = await pedir(`/gasolineras?lat=${LAT}&lon=${LON}&km=${km}&tipo=${tipo}${real ? "" : "&fuente=ministerio"}`);
   const f = `${tmp}/${nombre}.txt`;
   fs.writeFileSync(f, t);
   console.log(`===== ${nombre}\n${t}`);
@@ -58,5 +60,5 @@ captura("6-radio-5km", "lista", g5);
 captura("7-esperando-gps", "gps");
 captura("8-sin-conexion", "error");
 fs.writeFileSync(`${salida}/LEEME-capturas.txt`, real
-  ? "Capturas hechas con los precios reales del Ministerio.\n"
+  ? `Capturas hechas con precios reales (fuente: ${fuenteReal}).\n`
   : "Capturas hechas con DATOS DE EJEMPLO (inventados): desde GitHub no se pudo conectar con el Ministerio.\n");

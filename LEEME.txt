@@ -9,6 +9,9 @@ INSTALAR
 USO
 - Arriba: elige Gasolina 95 o Diésel.
 - Radio: 5, 10, 20, 30 o 50 km alrededor de donde estás.
+- Fuente: pulsa para cambiar de dónde salen los precios: Auto (el Ministerio y,
+  si no responde, preciosgasolina.es), solo Ministerio o solo "Gasolina hoy"
+  (preciosgasolina.es, que da como mucho las 50 más baratas).
 - La lista va de la más barata (verde) a la más cara (rojo). Cada fila dice
   a cuántos km está y una flecha hacia dónde queda (el norte es arriba).
 - Pulsa una gasolinera para ver los dos precios, el horario, cuánto cuesta
@@ -30,4 +33,6 @@ GPS
 
 CONEXIÓN
 La radio necesita Internet (wifi del móvil). Los precios son los oficiales del
-Ministerio para la Transición Ecológica (se actualizan cada media hora).
+Ministerio para la Transición Ecológica: directamente del Ministerio (cada media
+hora) o a través de preciosgasolina.es (dos veces al día, licencia CC BY 4.0),
+que sigue funcionando cuando el servicio del Ministerio se cae.

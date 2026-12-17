@@ -9,12 +9,13 @@ Las **gasolineras más baratas alrededor del coche**, para pantallas con **Windo
 ![Lista con Gasolina 95](docs/lista.png) ![Lista con Diésel](docs/diesel.png)
 ![Detalle de una gasolinera](docs/detalle.png) ![Esperando al GPS](docs/gps.png)
 
-*(Capturas hechas con datos de ejemplo: `pruebas/datos/ministerio-ejemplo.json`.)*
+*(Capturas con precios reales alrededor de Almudévar, sacados de preciosgasolina.es.)*
 
 ## Qué hace
 - **Lista ordenada por precio**: medalla para las tres más baratas, logo de color de cada marca, distancia con una flecha hacia dónde queda (norte arriba) y el precio en verde (la más barata) → amarillo → rojo (la más cara), con lo que cuesta de más cada litro.
 - **Ficha de cada gasolinera**: precio de los dos combustibles, brújula con la distancia, horario, cuánto cuesta llenar el depósito (62 L) y cuánto se ahorra o se paga de más.
 - **GPS**: lo busca solo (GPS Intermediate Driver de Windows CE o tramas NMEA en los puertos COM1–COM9 a 4800/9600/38400/115200…). Mientras no hay señal usa la última posición o la del `.ini`. Si el coche se aleja de donde se buscó, vuelve a buscar.
+- **Fuente de datos** a elegir con un botón: **Auto** (el Ministerio y, si no responde, preciosgasolina.es), **Ministerio** o **Gasolina hoy** (preciosgasolina.es).
 - Se actualiza sola cada 15 minutos. Recuerda el combustible, el radio y la última posición (`ultima.txt`).
 
 ## Cómo funciona
@@ -23,15 +24,17 @@ Radio del coche (PrecioGasolina.exe, C / Win32 nativo para Windows CE ARM)
         │  HTTP, texto plano
         ▼
 Worker de Cloudflare (worker/gasolineras.js)
-        │  HTTPS, JSON (solo las provincias que tocan el círculo)
-        ▼
-API REST de precios de carburantes del Ministerio (se actualiza cada 30 min)
+        │  HTTPS, JSON
+        ├──► API REST del Ministerio (solo las provincias que tocan el círculo; cada 30 min, a veces caída)
+        └──► API "Gasolina hoy" api.preciosgasolina.es (mismos datos; 2 veces al día; CC BY 4.0)
 ```
-El Windows CE no puede conectar con la mayoría de webs actuales (HTTPS moderno) y el JSON del Ministerio es muy grande para la radio. El Worker descarga los precios, se queda con las gasolineras dentro del radio, las ordena y se las pasa a la pantalla en un texto muy simple por HTTP. Guarda los datos 30 minutos y, si el Ministerio no responde, sigue usando la última copia buena.
+El Windows CE no puede conectar con la mayoría de webs actuales (HTTPS moderno) y el JSON del Ministerio es muy grande para la radio. El Worker descarga los precios, se queda con las gasolineras dentro del radio, las ordena y se las pasa a la pantalla en un texto muy simple por HTTP.
 
-`GET /gasolineras?lat=42.0438&lon=-0.5836&km=10&tipo=95` (o `tipo=diesel`) devuelve:
+Con `fuente=auto` (por defecto) prueba el Ministerio (como mucho 7 s) y, si falla, preciosgasolina.es; tras un fallo no vuelve a esperar al Ministerio en 10 minutos. Del Ministerio guarda los datos 30 minutos y, si deja de responder, usa la última copia buena (24 h). preciosgasolina.es devuelve como mucho las 50 más baratas del radio.
+
+`GET /gasolineras?lat=42.0438&lon=-0.5836&km=10&tipo=95` (o `tipo=diesel`; opcional `&fuente=auto|ministerio|preciosgasolina`) devuelve:
 ```
-D  tipo  km  lat  lon  fecha del Ministerio  nº gasolineras  hora
+D  tipo  km  lat  lon  fecha de los precios  nº gasolineras  hora  fuente usada
 G  precio  precio del otro combustible  lat  lon  rótulo  dirección  localidad  horario  km  margen  R(socios)
 ```
 
@@ -47,4 +50,4 @@ Captura en local: `gcc -DPREVIEW app/gasolina.c -o preview $(pkg-config --cflags
 
 Probar la app de PC sin desplegar el Worker: `node pruebas/servidor.mjs 8787 --ejemplo` y `servidor=http://localhost:8787` en el `.ini`.
 
-Datos: precios de carburantes del Ministerio para la Transición Ecológica y el Reto Demográfico (Geoportal de Gasolineras).
+Datos: precios de carburantes del Ministerio para la Transición Ecológica y el Reto Demográfico (Geoportal de Gasolineras), directamente o a través de [Gasolina hoy (preciosgasolina.es)](https://preciosgasolina.es/), con licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

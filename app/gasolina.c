@@ -562,6 +562,20 @@ static void ico_satelite(int cx, int cy, int s, COLORREF c)
     d_arco(cx, cy, s * 62 / 100, 195, 255, s / 14 + 1, c);
 }
 
+/* fuente de datos: cilindro (base de datos) */
+static void ico_datos(int cx, int cy, int s, COLORREF c, COLORREF fondo)
+{
+    int w = s * 80 / 100, e = s * 26 / 100, x = cx - w / 2, y = cy - s / 2, i;
+    d_rect(x, y + e / 2, w, s - e, c);
+    d_ellipse(x, y + s - e, w, e, c);
+    for (i = 1; i <= 2; i++) {
+        int yy = y + e / 2 + i * (s - e) / 3;
+        d_ellipse(x, yy - e / 2, w, e, fondo);
+        d_ellipse(x, yy - e / 2 - s / 14 - 1, w, e, c);
+    }
+    d_ellipse(x, y, w, e, mezcla(c, C_BLANCO, 90));
+}
+
 /* diana (radio de búsqueda) */
 static void ico_diana(int cx, int cy, int r, COLORREF c)
 {
@@ -651,6 +665,8 @@ static const MARCA MARCAS[] = {
     { L"ALCAMPO", L"A", RGB(230, 30, 40), RGB(255, 255, 255) },
     { L"EROSKI", L"E", RGB(225, 20, 30), RGB(255, 255, 255) },
     { L"BONAREA", L"b", RGB(0, 120, 60), RGB(255, 255, 255) },
+    { L"BON\x00C0REA", L"b", RGB(0, 120, 60), RGB(255, 255, 255) },
+    { L"PLENERGY", L"P", RGB(0, 150, 200), RGB(255, 255, 255) },
     { L"DISA", L"D", RGB(0, 80, 160), RGB(255, 210, 0) },
     { L"MEROIL", L"M", RGB(0, 70, 140), RGB(255, 255, 255) },
     { L"PETROCAT", L"P", RGB(0, 110, 70), RGB(255, 255, 255) },
@@ -715,6 +731,8 @@ static int g_esc = 100;                 /* escala en % respecto a 800x480 */
 static int   g_diesel = 0;              /* 0 gasolina 95, 1 diésel */
 static int   g_radio = 1;               /* índice en RADIOS */
 static int   g_deposito = 62;           /* litros (Tucson 2015: 62 L) */
+static int   g_fuente = 0;              /* 0 auto, 1 Ministerio, 2 preciosgasolina.es */
+static const WCHAR *FUENTE_BOTON[3] = { L"Auto", L"Ministerio", L"Gasolina hoy" };
 
 static DOC  *g_doc = NULL;              /* respuesta del Worker */
 static int   g_cargando = 0;
@@ -811,7 +829,7 @@ static void calculaTotal(void)
 
 /* ======================= pintado ======================= */
 
-enum { B_G95 = 1, B_DIESEL, B_RADIO0 = 10, B_ACT = 20, B_SALIR, B_VOLVER, B_SUBIR, B_BAJAR };
+enum { B_G95 = 1, B_DIESEL, B_RADIO0 = 10, B_ACT = 20, B_SALIR, B_VOLVER, B_SUBIR, B_BAJAR, B_FUENTE };
 typedef struct { int x, y, w, h, id; } BOTON;
 static BOTON g_bot[32];
 static int g_nbot = 0, g_botPulsado = 0;
@@ -954,7 +972,7 @@ static void pintaCabecera1(int W, int h)
 /* fila 2: radio de búsqueda y resumen */
 static void pintaCabecera2(int W, int y, int h)
 {
-    int m = S(5), x = S(10), i, cw = S(76);
+    int m = S(5), x = S(10), i, cw = S(70);
     WCHAR s[80];
     d_rect(0, y, W, h, RGB(17, 23, 33));
     d_rect(0, y + h - 1, W, 1, C_LINEA);
@@ -970,19 +988,32 @@ static void pintaCabecera2(int W, int y, int h)
         boton(x, y, cw, h, id);
         x += cw;
     }
+    /* fuente de datos (se cambia pulsando) */
+    {
+        int fw = S(150);
+        x += S(6);
+        d_rrect(x, y + m, fw, h - 2 * m, S(10), fondoBoton(B_FUENTE, C_BOTON));
+        ico_datos(x + S(18), y + h / 2, S(18), C_AZUL, C_BOTON);
+        d_text(x + S(32), y + m, fw - S(36), (h - 2 * m) * 45 / 100 + S(2), L"Fuente", S(11), 0, C_GRIS, 0);
+        d_text(x + S(32), y + m + (h - 2 * m) * 40 / 100, fw - S(36), (h - 2 * m) * 60 / 100, FUENTE_BOTON[g_fuente], S(14), 1, C_BLANCO, 0);
+        boton(x, y, fw, h, B_FUENTE);
+    }
     /* resumen a la derecha */
     if (g_ngas && g_detalle < 0) {
         const LIN *d = cabecera();
         int tot = d ? (int)wnum(F(d, 6)) : g_ngas, tw;
         WCHAR t[60];
-        s[0] = 0; catInt(s, tot); wcscat(s, tot == 1 ? L" gasolinera" : L" gasolineras");
+        s[0] = 0; catInt(s, tot);
+        if (d && F(d, 8)[0] == L'p' && tot >= 50) wcscat(s, L" m\x00E1s baratas");
+        else wcscat(s, tot == 1 ? L" gasolinera" : L" gasolineras");
         wcscpy(t, L"media "); catPrecio(t, g_pmedia); wcscat(t, L" \x20AC");
         tw = d_medir(s, S(15), 1);
         i = d_medir(t, S(13), 0);
         if (i > tw) tw = i;
         d_text(W - S(12) - tw, y + S(2), tw, h / 2, s, S(15), 1, C_BLANCO, 2);
         d_text(W - S(12) - tw, y + h / 2 - S(2), tw, h / 2, t, S(13), 0, C_GRIS, 2);
-        ico_surtidor(W - S(12) - tw - S(30), y + h / 2 - S(11), S(22), colorTipo(), RGB(17, 23, 33));
+        if (W - S(12) - tw - S(30) > x + S(160))
+            ico_surtidor(W - S(12) - tw - S(30), y + h / 2 - S(11), S(22), colorTipo(), RGB(17, 23, 33));
     }
 }
 
@@ -1028,10 +1059,16 @@ static void pintaPie(int W, int y, int h)
     if (d && F(d, 5)[0]) {
         WCHAR t[80];
         int tw;
-        wcscpy(t, L"Precios del Ministerio: "); wcsncat(t, F(d, 5), 16);
-        if (wcslen(t) > 40) t[40] = 0;   /* "17/12/2026 13:45" sin segundos */
+        /* preciosgasolina.es pide citarla (licencia CC BY 4.0) */
+        wcscpy(t, F(d, 8)[0] == L'p' ? L"preciosgasolina.es (datos del Ministerio): " : L"Precios del Ministerio: ");
+        wcsncat(t, F(d, 5), 16);
         tw = d_medir(t, S(12), 0);
-        if (tw < W - x - S(300)) {
+        if (tw > W - x - S(300)) {   /* no cabe: solo la fecha */
+            wcscpy(t, F(d, 8)[0] == L'p' ? L"preciosgasolina.es " : L"Ministerio ");
+            wcsncat(t, F(d, 5), 16);
+            tw = d_medir(t, S(12), 0);
+        }
+        if (tw < W - x - S(260)) {
             ico_reloj(W - S(14) - tw - S(10), y + h / 2, S(6), C_GRIS2);
             d_text(W - S(10) - tw, y, tw, h, t, S(12), 0, C_GRIS2, 0);
             i -= tw + S(30);
@@ -1055,7 +1092,7 @@ static void tarjetaPrecio(int x, int y, int w, int h, int diesel, double p, int 
         tw = d_medir(s, S(40), 1);
         d_text1(x + S(18), y + S(48), tw + S(4), h - S(56), s, S(40), 1, C_BLANCO, 0);
         d_text1(x + S(24) + tw, y + S(54), S(60), h - S(56), L"\x20AC/L", S(17), 1, C_GRIS, 0);
-    } else d_text(x + S(18), y + S(48), w - S(30), h - S(56), L"No lo vende", S(20), 1, C_GRIS2, 0);
+    } else d_text(x + S(18), y + S(48), w - S(30), h - S(56), L"Sin precio", S(20), 1, C_GRIS2, 0);
 }
 
 static void pintaDetalle(int x0, int y0, int w, int h)
@@ -1146,7 +1183,7 @@ static void pintaAviso(int w, int y0, int hl)
            : L"Buscando el receptor GPS de la radio";
         ico_satelite(w / 2, cy, r * 2, g_gpsEstado == GPS_SIN_SENAL ? C_AMARILLO : C_GRIS);
     } else if (g_cargando) {
-        t1 = L"Buscando gasolineras..."; t2 = L"Consultando los precios oficiales del Ministerio";
+        t1 = L"Buscando gasolineras..."; t2 = L"Consultando los precios oficiales (Ministerio / preciosgasolina.es)";
         ico_surtidor(w / 2 - r, cy - r, 2 * r, colorTipo(), C_FONDO);
     } else if (g_error[0]) {
         t1 = L"No se pudieron descargar los precios"; t2 = g_error;
@@ -1217,6 +1254,7 @@ int main(int argc, char **argv)
             for (i = 0; i < 5; i++) if (RADIOS[i] == (int)wnum(F(d, 2))) g_radio = i;
             g_lat = g_bLat = wnum(F(d, 3)); g_lon = g_bLon = wnum(F(d, 4));
             g_tienePos = 1; g_buscado = 1;
+            if (F(d, 8)[0] == L'p') g_fuente = argc > 7 ? atoi(argv[7]) : 0;
             g_gpsEstado = GPS_OK; g_gpsSat = 9; wcscpy(g_gpsFuente, L"COM2 4800");
         } else if (g_doc && g_doc->nl && es(&g_doc->l[0], L"X")) {
             wcsncpy(g_error, F(&g_doc->l[0], 1), 150);
@@ -1337,6 +1375,7 @@ static void claveConfig(char *k, char *v)
     else if (!strcmp(k, "deposito")) { int d = atoi(v); if (d >= 10 && d <= 200) g_deposito = d; }
     else if (!strcmp(k, "restringidas")) g_restringidas = (*v == 's' || *v == 'S' || *v == '1');
     else if (!strcmp(k, "combustible")) g_diesel = (*v == 'd' || *v == 'D' || *v == 'g' || *v == 'G');
+    else if (!strcmp(k, "fuente")) g_fuente = (*v == 'm' || *v == 'M') ? 1 : (*v == 'p' || *v == 'P' || *v == 'g' || *v == 'G') ? 2 : 0;
     else if (!strcmp(k, "radio")) { int i, r = atoi(v); for (i = 0; i < 5; i++) if (RADIOS[i] == r) g_radio = i; }
 }
 
@@ -1344,6 +1383,7 @@ static int g_ultPuerto = 0, g_ultBaud = 0;
 static void claveUltima(char *k, char *v)
 {
     if (!strcmp(k, "combustible")) g_diesel = !strcmp(v, "diesel");
+    else if (!strcmp(k, "fuente")) g_fuente = !strcmp(v, "ministerio") ? 1 : !strcmp(v, "preciosgasolina") ? 2 : 0;
     else if (!strcmp(k, "radio")) { int i, r = atoi(v); for (i = 0; i < 5; i++) if (RADIOS[i] == r) g_radio = i; }
     else if (!strcmp(k, "posicion")) {
         double la, lo;
@@ -1383,6 +1423,7 @@ static void guardaEstado(void)
     strcpy(txt, "# Lo escribe PrecioGasolina.exe (ultimo combustible, radio y posicion). Se puede borrar.\r\n");
     strcat(txt, "combustible="); strcat(txt, g_diesel ? "diesel" : "95"); strcat(txt, "\r\n");
     w[0] = 0; catInt(w, RADIOS[g_radio]); strcat(txt, "radio="); catA(txt, w); strcat(txt, "\r\n");
+    strcat(txt, "fuente="); strcat(txt, g_fuente == 1 ? "ministerio" : g_fuente == 2 ? "preciosgasolina" : "auto"); strcat(txt, "\r\n");
     if (g_tienePos && g_origenPos != 2) {
         w[0] = 0; catDec(w, g_lat, 5, L'.'); wcscat(w, L","); catDec(w, g_lon, 5, L'.');
         strcat(txt, "posicion="); catA(txt, w); strcat(txt, "\r\n");
@@ -1683,6 +1724,7 @@ static void pide(void)
     wcscat(pe->url, L"&km="); catInt(pe->url, RADIOS[g_radio]);
     wcscat(pe->url, g_diesel ? L"&tipo=diesel" : L"&tipo=95");
     if (g_restringidas) wcscat(pe->url, L"&restringidas=1");
+    wcscat(pe->url, g_fuente == 1 ? L"&fuente=ministerio" : g_fuente == 2 ? L"&fuente=preciosgasolina" : L"&fuente=auto");
     g_bLat = g_lat; g_bLon = g_lon;
     g_cargando = 1;
     g_segundos = 0;
@@ -1766,6 +1808,7 @@ static void accion(int id)
     case B_G95: if (g_diesel) { g_diesel = 0; nuevaBusqueda(); } break;
     case B_DIESEL: if (!g_diesel) { g_diesel = 1; nuevaBusqueda(); } break;
     case B_ACT: pide(); break;
+    case B_FUENTE: g_fuente = (g_fuente + 1) % 3; nuevaBusqueda(); break;
     case B_SALIR: DestroyWindow(g_hwnd); return;
     case B_VOLVER: g_detalle = -1; calculaTotal(); g_desp = g_despLista; calculaTotal(); break;
     case B_SUBIR: mover(-altoLista() * 3 / 4); break;

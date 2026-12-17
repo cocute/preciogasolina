@@ -1,13 +1,22 @@
 // Worker de Cloudflare para la app "Precio Gasolina" (Windows CE de la radio del coche).
 //
 //   GET /gasolineras?lat=42.0438&lon=-0.5836&km=10&tipo=95        (tipo: 95 o diesel)
-//       [&max=150]  [&restringidas=1]  (incluir cooperativas de venta solo a socios)
+//       [&fuente=auto|ministerio|preciosgasolina]  [&max=150]
+//       [&restringidas=1]  (incluir cooperativas de venta solo a socios; solo con el Ministerio)
 //
-// Lee los precios oficiales del Ministerio (Geoportal de Gasolineras, API REST pública,
-// se actualiza cada media hora), se queda con las gasolineras que están dentro del radio,
-// las ordena de la más barata a la más cara y las devuelve en texto plano:
+// Fuentes de datos:
+//   - ministerio: API REST oficial del Ministerio (Geoportal de Gasolineras), se actualiza
+//     cada media hora pero a veces está caída (HTTP 503).
+//   - preciosgasolina: API "Gasolina hoy" (api.preciosgasolina.es), gratuita y sin registro,
+//     con los mismos datos del Ministerio; se actualiza dos veces al día. Licencia CC BY 4.0.
+//     Como mucho da las 50 más baratas del radio (radio máximo 50 km).
+//   - auto (por defecto): el Ministerio y, si no responde, preciosgasolina.
 //
-//   D <tab> tipo <tab> km <tab> lat <tab> lon <tab> fecha del Ministerio <tab> nº gasolineras <tab> hora
+// Se queda con las gasolineras que están dentro del radio, las ordena de la más barata
+// a la más cara y las devuelve en texto plano:
+//
+//   D <tab> tipo <tab> km <tab> lat <tab> lon <tab> fecha de los precios <tab> nº gasolineras <tab> hora
+//     <tab> fuente usada ("Ministerio" o "preciosgasolina.es")
 //   G <tab> precio <tab> precio del otro combustible <tab> lat <tab> lon <tab> rótulo <tab> dirección
 //     <tab> localidad <tab> horario <tab> distancia km <tab> margen (D/I/N) <tab> R si es venta restringida
 //   X <tab> mensaje de error
@@ -95,11 +104,21 @@ function compacta(e) {
           /^r/i.test(c["tipo venta"] || "") ? 1 : 0];
 }
 
-async function bajaMinisterio(ruta) {
+// fetch con tiempo máximo
+async function bajar(url, ms, opciones = {}) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms);
+  try { return await fetch(url, { ...opciones, signal: ctl.signal }); }
+  catch (e) { throw new Error(e && e.name === "AbortError" ? "no contesta" : (e && e.message || String(e))); }
+  finally { clearTimeout(t); }
+}
+
+async function bajaMinisterio(ruta, rapido) {
   let ultimo;
-  for (const esquema of ["https://", "http://"]) {   // por si un día falla el certificado del Ministerio
+  // por si un día falla el certificado del Ministerio se prueba también http (salvo en modo rápido)
+  for (const esquema of rapido ? ["https://"] : ["https://", "http://"]) {
     try {
-      const r = await fetch(esquema + MINISTERIO + ruta, {
+      const r = await bajar(esquema + MINISTERIO + ruta, rapido ? 7000 : 20000, {
         headers: { "Accept": "application/json", "User-Agent": "Mozilla/5.0 (PrecioGasolina)" },
         cf: { cacheTtl: CACHE_MIN * 60, cacheEverything: true },
       });
@@ -113,7 +132,7 @@ async function bajaMinisterio(ruta) {
 // Gasolineras de una provincia (ya compactadas). Se guardan 24 h en la cache de Cloudflare,
 // pero se renuevan cada 30 min; si el Ministerio no responde se usa la última copia buena.
 const memoria = new Map();
-async function provincia(id, ctx) {
+async function provincia(id, ctx, rapido) {
   const m = memoria.get(id);
   if (m && Date.now() - m.t < CACHE_MIN * 60e3) return m.d;
   const cache = typeof caches !== "undefined" ? caches.default : null;
@@ -125,7 +144,7 @@ async function provincia(id, ctx) {
     if (guardado && Date.now() - guardado.t < CACHE_MIN * 60e3) { memoria.set(id, guardado); return guardado.d; }
   }
   let j;
-  try { j = await bajaMinisterio("FiltroProvincia/" + id); }
+  try { j = await bajaMinisterio("FiltroProvincia/" + id, rapido); }
   catch (e) { if (guardado) return guardado.d; throw e; }
   const lista = j.ListaEESSPrecio || j.listaEESSPrecio || [];
   const d = { fecha: j.Fecha || "", e: lista.map(compacta).filter(Boolean) };
@@ -141,6 +160,80 @@ async function provincia(id, ctx) {
 
 const precio = v => v > 0 ? v.toFixed(3) : "";
 
+// ---------- fuente preciosgasolina.es ----------
+
+const PG = "https://api.preciosgasolina.es/v1/stations/nearby";
+let caidaMinisterio = 0;   // si el Ministerio acaba de fallar, en modo auto no se espera por él un rato
+
+async function pgCerca(lat, lon, km, fuel) {
+  const url = `${PG}?lat=${lat.toFixed(4)}&lng=${lon.toFixed(4)}&radius_km=${Math.min(50, km)}&fuel=${fuel}&sort=price&limit=50`;
+  const r = await bajar(url, 12000, {
+    headers: { "Accept": "application/json", "User-Agent": "PrecioGasolina (radio Windows CE)" },
+    cf: { cacheTtl: 1800, cacheEverything: true },
+  });
+  if (!r.ok) {
+    let d = "";
+    try { d = (await r.json()).detail || ""; } catch (e) { /* nada */ }
+    throw new Error("preciosgasolina.es respondió " + r.status + (d ? " (" + d + ")" : ""));
+  }
+  const j = await r.json();
+  if (!j || !j.data || !Array.isArray(j.data.stations)) throw new Error("respuesta rara de preciosgasolina.es");
+  return j;
+}
+
+const fechaMadrid = iso => {
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  const p = {};
+  for (const x of new Intl.DateTimeFormat("es-ES", { timeZone: "Europe/Madrid", day: "2-digit", month: "2-digit", year: "numeric",
+    hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(d)) p[x.type] = x.value;
+  return `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}`;
+};
+
+async function desdePreciosGasolina(lat, lon, km, diesel) {
+  const [uno, otro] = await Promise.allSettled([
+    pgCerca(lat, lon, km, diesel ? "diesel" : "gasoline_95"),
+    pgCerca(lat, lon, km, diesel ? "gasoline_95" : "diesel"),
+  ]);
+  if (uno.status === "rejected") throw uno.reason;
+  const otros = new Map();
+  if (otro.status === "fulfilled") for (const e of otro.value.data.stations) otros.set(e.id, e.price);
+  const lista = uno.value.data.stations.filter(e => e.price > 0 && isFinite(e.lat) && isFinite(e.lng));
+  const meta = uno.value.meta || {};
+  return {
+    fecha: fechaMadrid(meta.last_updated),
+    total: lista.length,
+    filas: lista.map(e => [e.price, otros.get(e.id) || 0, e.lat, e.lng, e.name || (e.brand && e.brand.name) || "Gasolinera",
+      e.address || "", (e.municipality && e.municipality.name) || "", e.hours || "", e.distance_km, "", 0]),
+  };
+}
+
+// ---------- fuente Ministerio ----------
+
+async function desdeMinisterio(lat, lon, km, diesel, todas, ctx, rapido) {
+  const ids = provinciasCerca(lat, lon, km);
+  if (!ids.length) throw new Error("Esa posición está fuera de España");
+  const datos = await Promise.allSettled(ids.map(id => provincia(id, ctx, rapido)));
+  const ok = datos.filter(d => d.status === "fulfilled").map(d => d.value);
+  if (!ok.length) {
+    const e = datos.find(d => d.status === "rejected");
+    throw new Error("No responde el servidor del Ministerio (" + (e && e.reason && e.reason.message || "error") + ")");
+  }
+  const lista = [];
+  for (const prov of ok) for (const e of prov.e) {
+    const p = diesel ? e[7] : e[6];
+    if (!(p > 0) || (e[9] && !todas)) continue;
+    const d = distancia(lat, lon, e[0], e[1]);
+    if (d <= km) lista.push([p, d, e]);
+  }
+  lista.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return {
+    fecha: ok.map(p => p.fecha).filter(Boolean).sort().pop() || "",
+    total: lista.length,
+    filas: lista.map(([p, d, e]) => [p, diesel ? e[6] : e[7], e[0], e[1], e[2], e[3], e[4], e[5], d, e[8], e[9]]),
+  };
+}
+
 // ---------- /gasolineras ----------
 
 async function gasolineras(url, ctx) {
@@ -150,33 +243,25 @@ async function gasolineras(url, ctx) {
   const diesel = /^(d|gasoleo|gasoil)/i.test(q.get("tipo") || "");   // "diesel", "gasoleo", "gasoil"
   const max = Math.min(300, Math.max(10, num(q.get("max")) || 150));
   const todas = q.get("restringidas") === "1";
+  const fuente = /^p|^g/i.test(q.get("fuente") || "") ? "pg" : /^m/i.test(q.get("fuente") || "") ? "min" : "auto";
   if (!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180)
     return texto(linea("X", "Faltan las coordenadas (lat y lon)") + "\n", 200, 0);
+  if (!provinciasCerca(lat, lon, km).length) return texto(linea("X", "Esa posición está fuera de España") + "\n", 200, 300);
 
-  const ids = provinciasCerca(lat, lon, km);
-  if (!ids.length) return texto(linea("X", "Esa posición está fuera de España") + "\n", 200, 300);
-
-  const datos = await Promise.allSettled(ids.map(id => provincia(id, ctx)));
-  const ok = datos.filter(d => d.status === "fulfilled").map(d => d.value);
-  if (!ok.length) {
-    const e = datos.find(d => d.status === "rejected");
-    return texto(linea("X", "No responde el servidor del Ministerio (" + (e && e.reason && e.reason.message || "error") + ")") + "\n", 200, 0);
+  let r = null, usada = "", errores = [];
+  if (fuente !== "pg" && !(fuente === "auto" && Date.now() - caidaMinisterio < 10 * 60e3)) {
+    try { r = await desdeMinisterio(lat, lon, km, diesel, todas, ctx, fuente === "auto"); usada = "Ministerio"; }
+    catch (e) { errores.push(e.message || String(e)); if (fuente === "auto") caidaMinisterio = Date.now(); }
   }
-
-  const lista = [];
-  for (const prov of ok) for (const e of prov.e) {
-    const p = diesel ? e[7] : e[6];
-    if (!(p > 0) || (e[9] && !todas)) continue;
-    const d = distancia(lat, lon, e[0], e[1]);
-    if (d <= km) lista.push([p, d, e]);
+  if (!r && fuente !== "min") {
+    try { r = await desdePreciosGasolina(lat, lon, km, diesel); usada = "preciosgasolina.es"; }
+    catch (e) { errores.push(e.message || String(e)); }
   }
-  lista.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const fecha = ok.map(p => p.fecha).filter(Boolean).sort().pop() || "";
+  if (!r) return texto(linea("X", errores.join(" / ") || "No hay datos") + "\n", 200, 0);
+
   const hora = new Intl.DateTimeFormat("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date());
-
-  const out = [linea("D", diesel ? "diesel" : "95", km, lat.toFixed(5), lon.toFixed(5), fecha, lista.length, hora)];
-  for (const [p, d, e] of lista.slice(0, max))
-    out.push(linea("G", precio(p), precio(diesel ? e[6] : e[7]), e[0].toFixed(5), e[1].toFixed(5),
-                   e[2], e[3], e[4], e[5], d.toFixed(2), e[8], e[9] ? "R" : ""));
+  const out = [linea("D", diesel ? "diesel" : "95", km, lat.toFixed(5), lon.toFixed(5), r.fecha, r.total, hora, usada)];
+  for (const [p, otro, la, lo, rot, dir, loc, hor, d, margen, restr] of r.filas.slice(0, max))
+    out.push(linea("G", precio(p), precio(otro), (+la).toFixed(5), (+lo).toFixed(5), rot, dir, loc, hor, (+d).toFixed(2), margen, restr ? "R" : ""));
   return texto(out.join("\n") + "\n", 200, 120);
 }
