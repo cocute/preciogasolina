@@ -1741,10 +1741,13 @@ static APILOC apiArranca(void)
     APILOC loc;
     g_apiLog[0] = 0;
     apiLog("Precio Gasolina - api5020.dll (GPS de la radio)\r\n", -99999);
-    wcscpy(r, g_carpeta); wcscat(r, L"api5020_gas.dll");   /* copia propia, como recomienda JKD */
+    /* copia propia junto al exe, con otro nombre para que Windows CE no nos dé la que ya
+       tenga cargada otro programa (como recomienda JKD); luego api5020.dll junto al exe */
+    wcscpy(r, g_carpeta); wcscat(r, L"api5020_gasolina.dll");
     g_api = LoadLibraryW(r);
+    if (!g_api) { wcscpy(r, g_carpeta); wcscat(r, L"api5020.dll"); g_api = LoadLibraryW(r); }
     for (i = 0; !g_api && i < 6; i++) g_api = LoadLibraryW(fijas[i]);
-    if (!g_api) { apiLog("No se encuentra api5020.dll\r\n", -99999); apiGuarda(); return NULL; }
+    if (!g_api) { apiLog("No se encuentra api5020.dll (c\xC3\xB3piala junto a PrecioGasolina.exe como api5020_gasolina.dll)\r\n", -99999); apiGuarda(); return NULL; }
     r[0] = 0; GetModuleFileNameW(g_api, r, MAX_PATH);
     {
         char t[MAX_PATH + 10];

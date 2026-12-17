@@ -29,7 +29,10 @@ GPS
 - Si el navegador está abierto puede tener el GPS ocupado: ciérralo.
 - Si sabes el puerto, ponlo en PrecioGasolina.ini (gps=COM2:4800).
 - La librería api5020.dll pide una clave y un índice para registrarse
-  (api5020_clave y api5020_indice en el .ini; vienen los del manual de JKD).
+  (api5020_clave y api5020_indice en el .ini; vienen los del manual de JKD,
+  cámbialos por los que te dé el desarrollador). Si te ha pasado su DLL,
+  cópiala junto a PrecioGasolina.exe con el nombre api5020_gasolina.dll.
+  Al actualizar la app copia solo el .exe para no perder tu .ini.
   Lo que responde se apunta en PrecioGasolina-api5020.txt: si el GPS no va,
   mira ese archivo.
 - Mientras no hay GPS usa la última posición conocida o la del .ini.
